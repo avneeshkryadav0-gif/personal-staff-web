@@ -1,0 +1,293 @@
+===== TREE =====
+.git/
+frontend/
+  index.html
+  public/
+    favicon.svg
+    icons.svg
+  README.md
+  src/
+    App.css
+    App.tsx
+    assets/
+      hero.png
+      react.svg
+      vite.svg
+    index.css
+    main.tsx
+    components/
+      Slidebar.tsx
+      ActionCard.tsx
+      Sidebar.tsx
+      ActionModal.tsx
+    pages/
+      Dashboard.tsx
+      Permissions.tsx
+      Memory.tsx
+      Settings.tsx
+      Login.tsx
+      Activity.tsx
+      Analytics.tsx
+    store/
+    lib/
+  tsconfig.app.json
+  tsconfig.json
+  tsconfig.node.json
+  vite.config.ts
+  .gitignore
+  .oxlintrc.json
+  package.json
+  node_modules/
+  package-lock.json
+backend/
+  package.json
+  node_modules/
+  package-lock.json
+  src/
+    routes/
+    services/
+      aiService.ts
+      supabaseClient.ts
+      supabase.ts
+    middleware/
+    index.ts
+  tsconfig.json
+  .env
+database/
+  schema.sql
+  seed.sql
+  .env
+bundle.js
+tier1_bundle.txt
+
+
+===== FILE: frontend/package.json =====
+{
+  "name": "frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "framer-motion": "^14.14.0",
+    "lucide-react": "^1.79.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "recharts": "^3.11.3",
+    "sonner": "^2.0.8",
+    "tailwindcss": "^4.3.5",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/dom-speech-recognition": "^0.0.12",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "oxlint": "^1.90.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.6"
+  }
+}
+
+
+===== FILE: backend/package.json =====
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@supabase/server": "^1.9.2",
+    "@supabase/supabase-js": "^2.119.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "openai": "^4.85.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}
+
+
+===== FILE: backend/tsconfig.json =====
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "commonjs",
+    "lib": ["ES2020"],
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src/**/*"]
+}
+
+===== FILE: frontend/tsconfig.json =====
+{
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.node.json" }
+  ]
+}
+
+
+===== FILE: frontend/vite.config.ts =====
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+})
+
+===== FILE: backend/src/index.ts =====
+import dotenv from 'dotenv';
+dotenv.config(); // Load environment variables first
+
+import express, { Request, Response } from 'express';
+import cors from 'cors';
+import { generateTask } from './services/aiService';
+import { supabase } from './services/supabaseClient';
+
+const app = express();
+const PORT = 3000;
+
+app.use(cors({ origin: 'http://localhost:5173' }));
+app.use(express.json());
+
+// 1. GET all pending tasks
+app.get('/api/tasks', async (req: Request, res: Response) => {
+  const { data, error } = await supabase
+    .from('tasks')
+    .select('*')
+    .eq('status', 'pending')
+    .order('created_at', { ascending: false });
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
+});
+
+// 2. POST new AI task (Matches frontend's /api/process)
+app.post('/api/process', async (req: Request, res: Response) => {
+  try {
+    const { rawText } = req.body;
+    
+    // Call the AI function we imported
+    const newTask = await generateTask(rawText);
+    
+    // Save to Supabase
+    const { data, error } = await supabase
+      .from('tasks')
+      .insert([{ ...newTask, status: 'pending' }])
+      .select()
+      .single();
+
+    if (error) throw error;
+    res.json(data);
+  } catch (error: any) {
+    console.error(error);
+    res.status(500).json({ error: 'AI processing failed' });
+  }
+});
+
+// 3. PATCH task status (Matches frontend's /api/tasks/:id)
+app.patch('/api/tasks/:id', async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { status } = req.body;
+
+  const { error } = await supabase
+    .from('tasks')
+    .update({ status })
+    .eq('id', id);
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ success: true });
+});
+
+app.listen(PORT, () => {
+  console.log(`🚀 Backend server running on http://localhost:${PORT}`);
+});
+
+===== FILE: backend/src/services/aiService.ts =====
+import OpenAI from 'openai';
+import dotenv from 'dotenv';
+dotenv.config();
+
+const groq = new OpenAI({
+  apiKey: process.env.GROQ_API_KEY,
+  baseURL: "https://api.groq.com/openai/v1",
+});
+
+export async function generateTask(rawText: string) {
+  const completion = await groq.chat.completions.create({
+    model: "llama3-70b-8192",
+    messages: [
+      { role: "system", content: "You are an AI Chief of Staff. Analyze the raw text and extract a single actionable task. Return ONLY a raw JSON object with keys: 'category', 'title', 'summary', 'actionLabel'. No markdown." },
+      { role: "user", content: rawText }
+    ],
+    response_format: { type: "json_object" }
+  });
+  return JSON.parse(completion.choices[0].message.content || '{}');
+}
+
+===== FILE: backend/src/services/supabaseClient.ts =====
+/**import { createClient } from '@supabase/supabase-js';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+export const supabase = createClient(
+  process.env.SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);**/
+
+import { createClient } from '@supabase/supabase-js';
+
+// We are hardcoding these temporarily to fix the crash
+export const supabase = createClient(
+  'https://dummy.supabase.co',
+  'dummy_key_12345'
+);
+
+===== FILE: database/schema.sql =====
+
+
+===== FILE: database/seed.sql =====
+
+
+===== FILE: backend/.env (VALUES REDACTED) =====
+#GROQ_API_KEY=<REDACTED>
+
+#SUPABASE_URL=<REDACTED>
+#SUPABASE_ANON_KEY=<REDACTED>
+#SUPABASE_SERVICE_ROLE_KEY=<REDACTED>
+
+GROQ_API_KEY=<REDACTED>
+SUPABASE_URL=<REDACTED>
+SUPABASE_ANON_KEY=<REDACTED>
